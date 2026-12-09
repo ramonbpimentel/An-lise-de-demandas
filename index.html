@@ -16,7 +16,8 @@ h1{font-size:clamp(28px,4vw,44px)}h2{font-size:24px;margin-bottom:14px}h3{font-s
 .band{padding:clamp(20px,3vw,40px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
 header{border-bottom:6px solid var(--ink)}
 .top-bar{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
-.auth-box{display:flex;align-items:center;gap:10px;font-size:14px}
+.auth-box{display:flex;align-items:center;gap:8px;font-size:14px;flex-wrap:wrap}
+.auth-box input{margin:0;min-height:38px;padding:6px 10px;font-size:14px;width:190px}
 nav{display:flex;gap:6px;flex-wrap:wrap;margin-top:16px}
 nav a{padding:10px 16px;border-radius:999px;text-decoration:none;color:var(--ink);font-weight:600;border:2px solid var(--line);min-height:44px;display:inline-flex;align-items:center}
 nav a.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -47,7 +48,7 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible{out
 .cls label:has(input:checked){border-color:var(--ink);background:var(--card)}
 .chk{display:flex;gap:10px;align-items:center}.chk input{width:22px;min-height:22px;margin:0}
 button{font:600 16px Figtree,system-ui,sans-serif;min-height:44px;padding:10px 18px;border-radius:999px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
-button.ghost{background:transparent;color:var(--ink)}.pz{min-height:40px;padding:6px 12px;font-size:14px}button.del{background:transparent;color:var(--e1);border-color:var(--e1)}
+button.ghost{background:transparent;color:var(--ink)}.pz{min-height:38px;padding:6px 14px;font-size:14px}button.del{background:transparent;color:var(--e1);border-color:var(--e1)}
 button:disabled{opacity:.45;cursor:not-allowed}
 .sug{position:sticky;top:16px;border-radius:18px;padding:22px;color:#fff;background:var(--mut);transition:background .3s}
 .sug small{opacity:.9;font-weight:600}.sug .big{font-size:clamp(36px,6vw,56px);font-weight:800;line-height:1;margin:6px 0 10px}
@@ -80,9 +81,17 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--card)}
       <h1>Distribuição de procedimentos — DDF</h1>
       <p class="sub">Plano de Reestruturação · itens 5.2, 7 e 8.1 · a decisão final é do Titular ou do Adjunto</p>
     </div>
-    <div class="auth-box">
-      <span class="muted" id="userEmail">Desconectado</span>
-      <button type="button" class="ghost pz" id="btnAuth">Entrar com Google</button>
+    <div>
+      <form id="loginForm" class="auth-box">
+        <input type="email" id="loginEmail" placeholder="E-mail institucional" required>
+        <input type="password" id="loginPass" placeholder="Senha" required>
+        <button type="submit" class="pz">Entrar</button>
+        <button type="button" class="ghost pz" id="btnReset" title="Enviar link para criar ou redefinir senha">Esqueci a senha</button>
+      </form>
+      <div id="loggedBox" class="auth-box" style="display:none">
+        <span class="muted" id="userEmail"></span>
+        <button type="button" class="ghost pz" id="btnLogout">Sair</button>
+      </div>
     </div>
   </div>
   <div class="metro" aria-label="Fluxo geral de nova demanda">
@@ -573,85 +582,94 @@ const firebaseConfig = {
 };
 
 // E-mail que terá acesso aos botões de migração/redistribuição em lote
-const ADMIN_EMAIL = "ramonbpimentel@gmail.com";
+const ADMIN_EMAIL = "ramon.pimentel@pc.ce.gov.br";
 
-if (firebaseConfig.apiKey === "SUA_API_KEY") {
-  banner("Configure suas chaves do Firebase no código (firebaseConfig) para conectar o banco de dados.");
-  $('bSalvar').disabled = true;
-} else {
-  firebase.initializeApp(firebaseConfig);
-  db = firebase.firestore();
-  auth = firebase.auth();
+firebase.initializeApp(firebaseConfig);
+db = firebase.firestore();
+auth = firebase.auth();
 
-  // Botão Entrar / Sair
-  $('btnAuth').addEventListener('click', () => {
-    if (auth.currentUser) {
-      auth.signOut();
-    } else {
-      auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(err => {
-        toast("Erro ao autenticar: " + err.message);
-      });
-    }
+// Login com E-mail e Senha
+$('loginForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const em = $('loginEmail').value.trim();
+  const pw = $('loginPass').value;
+  auth.signInWithEmailAndPassword(em, pw).catch(err => {
+    const msg = (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found')
+      ? 'E-mail ou senha incorretos.'
+      : 'Erro ao entrar: ' + err.message;
+    toast(msg);
   });
+});
 
-  // Monitora estado de autenticação
-  auth.onAuthStateChanged(u => {
-    if (u) {
-      me = u.email;
-      canW = true;
-      $('userEmail').textContent = u.email;
-      $('btnAuth').textContent = "Sair";
-      $('bSalvar').disabled = false;
-      $('bTeams').disabled = false;
-      banner('');
+// Redefinir / criar senha por e-mail
+$('btnReset').addEventListener('click', () => {
+  const em = $('loginEmail').value.trim();
+  if (!em) return toast('Digite seu e-mail no campo ao lado e clique novamente.');
+  auth.sendPasswordResetEmail(em)
+    .then(() => toast('Link de redefinição enviado para ' + em))
+    .catch(err => toast('Erro: ' + err.message));
+});
 
-      // Exibe caixas de migração apenas para o administrador definido
-      if (u.email === ADMIN_EMAIL) {
-        db.doc('config/migr').onSnapshot(s => {
-          const done = s.exists && s.data().redistrib === '2026-12-09';
-          $('migBox').style.display = done ? 'none' : '';
-          $('migTxt').textContent = `Aplica a nova distribuição aprovada: ${Object.keys(MOVES).length} procedimentos mudam de gabinete.`;
-        }, () => {});
+// Logout
+$('btnLogout').addEventListener('click', () => auth.signOut());
 
-        db.doc('config/migr2').onSnapshot(s => {
-          const done = s.exists && s.data().ajuste === '2026-12-09-michel';
-          $('mig2Box').style.display = done ? 'none' : '';
-          $('mig2Txt').textContent = `Ajuste da carga do Titular (DPC Michel): altera ${Object.keys(MOVES2).length} procedimentos.`;
-        }, () => {});
-      }
-    } else {
-      me = null;
-      canW = false;
-      $('userEmail').textContent = "Desconectado";
-      $('btnAuth').textContent = "Entrar com Google";
-      $('bSalvar').disabled = true;
-      $('bTeams').disabled = true;
-      $('migBox').style.display = 'none';
-      $('mig2Box').style.display = 'none';
-      banner('Clique em "Entrar com Google" no canto superior direito para visualizar e registrar distribuições.');
+// Monitora estado de autenticação
+auth.onAuthStateChanged(u => {
+  if (u) {
+    me = u.email;
+    canW = true;
+    $('loginForm').style.display = 'none';
+    $('loggedBox').style.display = 'flex';
+    $('userEmail').textContent = u.email;
+    $('bSalvar').disabled = false;
+    $('bTeams').disabled = false;
+    banner('');
+
+    if (u.email === ADMIN_EMAIL) {
+      db.doc('config/migr').onSnapshot(s => {
+        const done = s.exists && s.data().redistrib === '2026-12-09';
+        $('migBox').style.display = done ? 'none' : '';
+        $('migTxt').textContent = `Aplica a nova distribuição aprovada: ${Object.keys(MOVES).length} procedimentos mudam de gabinete.`;
+      }, () => {});
+
+      db.doc('config/migr2').onSnapshot(s => {
+        const done = s.exists && s.data().ajuste === '2026-12-09-michel';
+        $('mig2Box').style.display = done ? 'none' : '';
+        $('mig2Txt').textContent = `Ajuste da carga do Titular (DPC Michel): altera ${Object.keys(MOVES2).length} procedimentos.`;
+      }, () => {});
     }
-  });
+  } else {
+    me = null;
+    canW = false;
+    $('loginForm').style.display = 'flex';
+    $('loggedBox').style.display = 'none';
+    $('bSalvar').disabled = true;
+    $('bTeams').disabled = true;
+    $('migBox').style.display = 'none';
+    $('mig2Box').style.display = 'none';
+    banner('Informe seu e-mail institucional e senha no topo da página para acessar o sistema.');
+  }
+});
 
-  // Sincronização em tempo real dos procedimentos
-  db.collection('procs').onSnapshot(s => {
-    procs = s.docs.map(d => ({ id: d.id, ...d.data() }));
-    if (canW) banner('');
-    render();
-    if (cur && $('dlg').classList.contains('on')) {
-      cur = procs.find(p => p.id === cur.id) || cur;
-    }
-  }, e => {
-    if (auth.currentUser) {
-      banner('Sem permissão de leitura no Firestore ou erro de conexão.');
-    }
-  });
+// Sincronização em tempo real dos procedimentos
+db.collection('procs').onSnapshot(s => {
+  procs = s.docs.map(d => ({ id: d.id, ...d.data() }));
+  if (canW) banner('');
+  render();
+  if (cur && $('dlg').classList.contains('on')) {
+    cur = procs.find(p => p.id === cur.id) || cur;
+  }
+}, e => {
+  if (auth.currentUser) {
+    banner('Sem permissão de leitura no Firestore. Verifique as Regras de Segurança.');
+  }
+});
 
-  // Sincronização em tempo real das equipes
-  db.doc('config/equipes').onSnapshot(s => {
-    cfg = s.exists ? s.data() : {};
-    render();
-  }, () => {});
-}
+// Sincronização em tempo real das equipes
+db.doc('config/equipes').onSnapshot(s => {
+  cfg = s.exists ? s.data() : {};
+  render();
+}, () => {});
 }
 </script>
 </body>
